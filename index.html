@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>월별 전력 수급 현황 시각화 대시보드</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+    
+    <style>
+        :root {
+            --primary-color: #4f46e5;
+            --background-color: #f8fafc;
+            --card-background: #ffffff;
+            --text-color: #1e293b;
+            --border-color: #e2e8f0;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            background-color: var(--background-color);
+            color: var(--text-color);
+            margin: 0;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+
+        header {
+            text-align: center;
+            margin-bottom: 30px;
+        }
+
+        header h1 {
+            font-size: 2rem;
+            color: var(--primary-color);
+            margin-bottom: 10px;
+        }
+
+        header p {
+            color: #64748b;
+            margin: 0;
+        }
+
+        .grid-layout {
+            display: grid;
+            grid-template-columns: 250px 1fr;
+            gap: 20px;
+        }
+
+        @media (max-width: 768px) {
+            .grid-layout {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        .card {
+            background-color: var(--card-background);
+            border-radius: 12px;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+            border: 1px solid var(--border-color);
+            padding: 20px;
+        }
+
+        .selector-title {
+            font-size: 1.1rem;
+            font-weight: 600;
+            margin-top: 0;
+            margin-bottom: 15px;
+            padding-bottom: 10px;
+            border-bottom: 2px solid var(--border-color);
+        }
+
+        .year-checkbox-list {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            max-height: 400px;
+            overflow-y: auto;
+            padding-right: 5px;
+        }
+
+        .year-label {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            cursor: pointer;
+            padding: 6px 8px;
+            border-radius: 6px;
+            transition: background-color 0.2s;
+        }
+
+        .year-label:hover {
+            background-color: #f1f5f9;
+        }
+
+        .year-label input {
+            width: 16px;
+            height: 16px;
+            accent-color: var(--primary-color);
+            cursor: pointer;
+        }
+
+        .chart-container {
+            position: relative;
+            width: 100%;
+            height: 500px;
+        }
+
+        #loading {
+            text-align: center;
+            font-size: 1.2rem;
+            padding: 50px;
+            color: #64748b;
+        }
+        
+        #error-message {
+            color: #ef4444;
+            background-color: #fee2e2;
+            padding: 15px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+            display: none;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <header>
+        <h1>월별 전력 수급 현황 대시보드</h1>
+        <p>CSV 데이터를 기반으로 연도별 월간 전력(최대/최소 평균) 추이를 비교합니다.</p>
+    </header>
+
+    <div id="error-message"></div>
+    <div id="loading">데이터를 불러오는 중입니다...</div>
+
+    <div class="grid-layout" id="main-content" style="display: none;">
+        <aside class="card">
+            <h2 class="selector-title">비교 연도 선택</h2>
+            <div class="year-checkbox-list" id="yearSelector">
+                </div>
+        </aside>
+
+        <main class="card">
+            <div class="chart-container">
+                <canvas id="powerChart"></canvas>
+            </div>
+        </main>
+    </div>
+</div>
+
+<script>
+    // 대시보드 전역 상태 관리
+    let rawData = [];
+    let powerChart = null;
+    const months = ['1월', '2월', '3월', '4월', '5월', '6월', '7월', '8월', '9월', '10월', '11월', '12월'];
+    
+    // 차트 색상 세트 (여러 연도 비교용)
+    const colorPalette = [
+        '#4f46e5', '#10b981', '#f59e0b', '#ef4444', '#06b6d4', 
+        '#8b5cf6', '#ec4899', '#64748b', '#a855f7', '#14b8a6'
+    ];
+
+    // 페이지 로드 시 CSV 파일 읽기 시작
+    window.addEventListener('DOMContentLoaded', () => {
+        // 동일 폴더 내의 CSV 파일명 정확히 지정
+        const csvFileName = './HOME_전력수급_최대_최소전력월별평균.xlsx - Sheet1.csv';
+        
+        Papa.parse(csvFileName, {
+            download: true,
+            header: true,
+            skipEmptyLines: true,
+            complete: function(results) {
+                rawData = results.data;
+                initDashboard();
+            },
+            error: function(err) {
+                document.getElementById('loading').style.display = 'none';
+                const errorDiv = document.getElementById('error-message');
+                errorDiv.innerText = `CSV 파일을 로드하는 데 실패했습니다. 파일명과 위치를 확인해 주세요. (${err})`;
+                errorDiv.style.display = 'block';
+            }
+        });
+    });
+
+    // 데이터 로드 완료 후 화면 및 차트 초기화
+    function initDashboard() {
+        document.getElementById('loading').style.display = 'none';
+        document.getElementById('main-content').style.display = 'grid';
+
+        const yearSelector = document.getElementById('yearSelector');
+        
+        // CSV 데이터의 '연도' 컬럼을 기준으로 체크박스 생성
+        rawData.forEach((row, index) => {
+            if (!row['연도']) return;
+
+            const label = document.createElement('label');
+            label.className = 'year-label';
+
+            const checkbox = document.createElement('input');
+            checkbox.type = 'checkbox';
+            checkbox.value = row['연도'];
+            // 기본값으로 최신 2개 연도(보통 상단 노출) 선택 처리
+            if (index < 2) checkbox.checked = true;
+
+            checkbox.addEventListener('change', updateChart);
+
+            label.appendChild(checkbox);
+            label.appendChild(document.createTextNode(`${row['연도']}년`));
+            yearSelector.appendChild(label);
+        });
+
+        // 초기 차트 그리기
+        buildChart();
+    }
+
+    // 선택된 연도 데이터를 기반으로 차트 업데이트
+    function updateChart() {
+        const checkedBoxes = document.querySelectorAll('#yearSelector input:checked');
+        const selectedYears = Array.from(checkedBoxes).map(cb => cb.value);
+
+        const datasets = [];
+
+        selectedYears.forEach((year, idx) => {
+            const yearData = rawData.find(row => row['연도'] === year);
+            if (yearData) {
+                // 1월부터 12월까지 데이터 추출 (값이 0인 경우 시각화에서 제외하고 싶다면 전처리 가능)
+                const dataPoints = months.map(m => {
+                    const val = parseFloat(yearData[m]);
+                    return val === 0 ? null : val; // 데이터가 0이면 빈 칸(or 미집계) 처리
+                });
+
+                const color = colorPalette[idx % colorPalette.length];
+
+                datasets.push({
+                    label: `${year}년 전력량`,
+                    data: dataPoints,
+                    borderColor: color,
+                    backgroundColor: color + '1a', // 10% 투명도
+                    borderWidth: 3,
+                    tension: 0.2, // 선 곡률
+                    spanGaps: true // 0(null)인 달이 있어도 선을 이어줌
+                });
+            }
+        });
+
+        powerChart.data.datasets = datasets;
+        powerChart.update();
+    }
+
+    // Chart.js 객체 최초 생성
+    function buildChart() {
+        const ctx = document.getElementById('powerChart').getContext('2d');
+        
+        powerChart = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: months,
+                datasets: []
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: {
+                        position: 'top',
+                    },
+                    tooltip: {
+                        mode: 'index',
+                        intersect: false,
+                    }
+                },
+                scales: {
+                    y: {
+                        beginAtZero: false,
+                        title: {
+                            display: true,
+                            text: '전력량 (월별 평균)'
+                        }
+                    },
+                    x: {
+                        title: {
+                            display: true,
+                            text: '월'
+                        }
+                    }
+                }
+            }
+        });
+
+        // 최초 생성 직후 체크된 연도 반영
+        updateChart();
+    }
+</script>
+
+</body>
+</html>
