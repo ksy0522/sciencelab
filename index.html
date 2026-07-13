@@ -5,7 +5,6 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>월별 전력 수급 현황 시각화 대시보드</title>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
     
     <style>
         :root {
@@ -109,22 +108,6 @@
             width: 100%;
             height: 500px;
         }
-
-        #loading {
-            text-align: center;
-            font-size: 1.2rem;
-            padding: 50px;
-            color: #64748b;
-        }
-        
-        #error-message {
-            color: #ef4444;
-            background-color: #fee2e2;
-            padding: 15px;
-            border-radius: 8px;
-            margin-bottom: 20px;
-            display: none;
-        }
     </style>
 </head>
 <body>
@@ -132,13 +115,10 @@
 <div class="container">
     <header>
         <h1>월별 전력 수급 현황 대시보드</h1>
-        <p>CSV 데이터를 기반으로 연도별 월간 전력(최대/최소 평균) 추이를 비교합니다.</p>
+        <p>연도별 월간 전력(최대/최소 평균) 추이를 비교합니다.</p>
     </header>
 
-    <div id="error-message"></div>
-    <div id="loading">데이터를 불러오는 중입니다...</div>
-
-    <div class="grid-layout" id="main-content" style="display: none;">
+    <div class="grid-layout" id="main-content">
         <aside class="card">
             <h2 class="selector-title">비교 연도 선택</h2>
             <div class="year-checkbox-list" id="yearSelector">
@@ -154,57 +134,42 @@
 </div>
 
 <script>
-    // 대시보드 전역 상태 관리
-    let rawData = [];
+    // CSV 파일의 데이터를 자바스크립트 객체 배열로 내장
+    const rawData = [
+        {"연도":"2026","1월":80230,"2월":73911,"3월":68515,"4월":65977,"5월":66070,"6월":71508,"7월":79496,"8월":0,"9월":0,"10월":0,"11월":0,"12월":0},
+        {"연도":"2025","1월":75680,"2월":77517,"3월":68985,"4월":65207,"5월":64992,"6월":71643,"7월":85033,"8월":85492,"9월":77581,"10월":66272,"11월":68249,"12월":76285},
+        {"연도":"2024","1월":79136,"2월":73263,"3월":70091,"4월":64455,"5월":64361,"6월":70480,"7월":80515,"8월":87799,"9월":78052,"10월":66907,"11월":67831,"12월":75537},
+        {"연도":"2023","1월":79463,"2월":76183,"3월":68151,"4월":64932,"5월":65016,"6월":70645,"7월":79213,"8월":82736,"9월":73483,"10월":65754,"11월":71252,"12월":76530},
+        {"연도":"2022","1월":79797,"2월":77278,"3월":71145,"4월":66096,"5월":66243,"6월":71805,"7월":82007,"8월":80375,"9월":66413,"10월":65070,"11월":68469,"12월":75613},
+        {"연도":"2017","1월":73183,"2월":73898,"3월":68249,"4월":61887,"5월":62302,"6월":67071,"7월":75838,"8월":74083,"9월":67696,"10월":61631,"11월":69196,"12월":76423},
+        {"연도":"2016","1월":73545,"2월":69910,"3월":66582,"4월":60977,"5월":61390,"6월":66208,"7월":71773,"8월":74996,"9월":64635,"10월":62347,"11월":66712,"12월":72279},
+        {"연도":"2015","1월":71533,"2월":68475,"3월":66488,"4월":61826,"5월":59491,"6월":64649,"7월":68341,"8월":69103,"9월":63130,"10월":61068,"11월":63772,"12월":70136},
+        {"연도":"2014","1월":69421,"2월":68346,"3월":64621,"4월":60480,"5월":59656,"6월":62792,"7월":68873,"8월":64257,"9월":61390,"10월":60616,"11월":63332,"12월":72785}
+    ];
+
     let powerChart = null;
     const months = ['1월', '2월', '3월', '4월', '5월', '6월', '7월', '8월', '9월', '10월', '11월', '12월'];
     
-    // 차트 색상 세트 (여러 연도 비교용)
     const colorPalette = [
         '#4f46e5', '#10b981', '#f59e0b', '#ef4444', '#06b6d4', 
         '#8b5cf6', '#ec4899', '#64748b', '#a855f7', '#14b8a6'
     ];
 
-    // 페이지 로드 시 CSV 파일 읽기 시작
     window.addEventListener('DOMContentLoaded', () => {
-        // 동일 폴더 내의 CSV 파일명 정확히 지정
-        const csvFileName = './HOME_전력수급_최대_최소전력월별평균.xlsx - Sheet1.csv';
-        
-        Papa.parse(csvFileName, {
-            download: true,
-            header: true,
-            skipEmptyLines: true,
-            complete: function(results) {
-                rawData = results.data;
-                initDashboard();
-            },
-            error: function(err) {
-                document.getElementById('loading').style.display = 'none';
-                const errorDiv = document.getElementById('error-message');
-                errorDiv.innerText = `CSV 파일을 로드하는 데 실패했습니다. 파일명과 위치를 확인해 주세요. (${err})`;
-                errorDiv.style.display = 'block';
-            }
-        });
+        initDashboard();
     });
 
-    // 데이터 로드 완료 후 화면 및 차트 초기화
     function initDashboard() {
-        document.getElementById('loading').style.display = 'none';
-        document.getElementById('main-content').style.display = 'grid';
-
         const yearSelector = document.getElementById('yearSelector');
         
-        // CSV 데이터의 '연도' 컬럼을 기준으로 체크박스 생성
         rawData.forEach((row, index) => {
-            if (!row['연도']) return;
-
             const label = document.createElement('label');
             label.className = 'year-label';
 
             const checkbox = document.createElement('input');
             checkbox.type = 'checkbox';
             checkbox.value = row['연도'];
-            // 기본값으로 최신 2개 연도(보통 상단 노출) 선택 처리
+            // 기본값으로 상위 2개 연도(2026, 2025) 체크
             if (index < 2) checkbox.checked = true;
 
             checkbox.addEventListener('change', updateChart);
@@ -214,11 +179,9 @@
             yearSelector.appendChild(label);
         });
 
-        // 초기 차트 그리기
         buildChart();
     }
 
-    // 선택된 연도 데이터를 기반으로 차트 업데이트
     function updateChart() {
         const checkedBoxes = document.querySelectorAll('#yearSelector input:checked');
         const selectedYears = Array.from(checkedBoxes).map(cb => cb.value);
@@ -228,22 +191,21 @@
         selectedYears.forEach((year, idx) => {
             const yearData = rawData.find(row => row['연도'] === year);
             if (yearData) {
-                // 1월부터 12월까지 데이터 추출 (값이 0인 경우 시각화에서 제외하고 싶다면 전처리 가능)
                 const dataPoints = months.map(m => {
                     const val = parseFloat(yearData[m]);
-                    return val === 0 ? null : val; // 데이터가 0이면 빈 칸(or 미집계) 처리
+                    return val === 0 ? null : val; // 데이터가 0(미집계)이면 그래프 선 끊김 방지용 처리
                 });
 
                 const color = colorPalette[idx % colorPalette.length];
 
                 datasets.push({
-                    label: `${year}년 전력량`,
+                    label: `${year}년`,
                     data: dataPoints,
                     borderColor: color,
-                    backgroundColor: color + '1a', // 10% 투명도
+                    backgroundColor: color + '1a',
                     borderWidth: 3,
-                    tension: 0.2, // 선 곡률
-                    spanGaps: true // 0(null)인 달이 있어도 선을 이어줌
+                    tension: 0.2,
+                    spanGaps: true
                 });
             }
         });
@@ -252,7 +214,6 @@
         powerChart.update();
     }
 
-    // Chart.js 객체 최초 생성
     function buildChart() {
         const ctx = document.getElementById('powerChart').getContext('2d');
         
@@ -266,33 +227,21 @@
                 responsive: true,
                 maintainAspectRatio: false,
                 plugins: {
-                    legend: {
-                        position: 'top',
-                    },
-                    tooltip: {
-                        mode: 'index',
-                        intersect: false,
-                    }
+                    legend: { position: 'top' },
+                    tooltip: { mode: 'index', intersect: false }
                 },
                 scales: {
                     y: {
                         beginAtZero: false,
-                        title: {
-                            display: true,
-                            text: '전력량 (월별 평균)'
-                        }
+                        title: { display: true, text: '전력량 (월별 평균)' }
                     },
                     x: {
-                        title: {
-                            display: true,
-                            text: '월'
-                        }
+                        title: { display: true, text: '월' }
                     }
                 }
             }
         });
 
-        // 최초 생성 직후 체크된 연도 반영
         updateChart();
     }
 </script>
